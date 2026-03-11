@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "Survey_app",
+    "slug": "Survey_app",
+    "version": "1.0.1",
+    "orientation": "portrait",
+    "scheme": "SGTO",
+    "icon": "./assets/sgto.png",
+    "userInterfaceStyle": "light",
+    "jsEngine": "hermes",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Permissão para acessar a câmera",
+        "NSPhotoLibraryUsageDescription": "Permissão para acessar a galeria de fotos",
+        "NSPhotoLibraryAddUsageDescription": "Permissão para salvar fotos na galeria",
+        "NSAppTransportSecurity": {
+          "allowsArbitraryLoads": true
+        }
+      },
+      "bundleIdentifier": "com.isaquem.sgtoapp"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/sgto.png",
+        "backgroundColor": "#ffffff"
+      },
+      "versionCode": 1,
+      "package": "com.isaquem.sgtoapp",
+      "permissions": [
+        "INTERNET",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "INTERNET"
+      ]
+    },
+    "package": "com.isaquem.SGTO",
+    "extra": {
+      "eas": {
+        "projectId": "ffa9aa66-1c2b-40ac-9f33-8d9d8177ce5b"
+      }
+    },
+    "web": {
+      "favicon": "./assets/sgto.png"
+    }
+  }
+}
