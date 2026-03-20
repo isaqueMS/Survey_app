@@ -104,16 +104,31 @@ export default function Survey() {
         userId: user.uid,
       });
 
-      // 3. Resolver logos locais
+      // 3. Resolver logos locais (Converter para Base64 para garantir exibição no PDF)
       let sgtoLogoUri = "";
       let brasaoUri = "";
       try {
+        const { FileSystem } = require('expo-file-system'); // Garante que temos acesso
+        
         const resolvedSgto = Image.resolveAssetSource(require('../assets/sgto.png'));
-        sgtoLogoUri = resolvedSgto.uri;
+        if (resolvedSgto.uri.startsWith('file') || !resolvedSgto.uri.startsWith('http')) {
+          const sgtoBase64 = await require('expo-file-system').readAsStringAsync(resolvedSgto.uri, { encoding: 'base64' });
+          sgtoLogoUri = `data:image/png;base64,${sgtoBase64}`;
+        } else {
+          sgtoLogoUri = resolvedSgto.uri;
+        }
+
         const resolvedBrasao = Image.resolveAssetSource(require('../assets/brasao_bahia.png'));
-        brasaoUri = resolvedBrasao.uri;
+        if (resolvedBrasao.uri.startsWith('file') || !resolvedBrasao.uri.startsWith('http')) {
+          const brasaoBase64 = await require('expo-file-system').readAsStringAsync(resolvedBrasao.uri, { encoding: 'base64' });
+          brasaoUri = `data:image/png;base64,${brasaoBase64}`;
+        } else {
+          brasaoUri = resolvedBrasao.uri;
+        }
       } catch (logoErr) {
-        console.log("Erro ao carregar logos:", logoErr);
+        console.warn("Erro ao converter logos no Survey:", logoErr);
+        sgtoLogoUri = Image.resolveAssetSource(require('../assets/sgto.png')).uri;
+        brasaoUri = Image.resolveAssetSource(require('../assets/brasao_bahia.png')).uri;
       }
 
       // 4. Gerar PDF usando o template

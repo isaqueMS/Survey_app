@@ -8,7 +8,6 @@ import AppL from './navigation/appL';
 import ProfileScreen from './src/Perfil';
 import Rsurvey from './screens/Rsurvey';
 import Survey from './screens/Survey';
-import ScreenA from './screens/ScreenA';
 import Chat from './screens/Chat';
 import Forum from './src/Forum';
 import CreateForum from './src/CreateForumScreen'
@@ -21,14 +20,15 @@ const AppContent = () => {
   const colorScheme = useColorScheme();
 
   useEffect(() => {
-    console.log('AppContent: Renderizado. loading:', loading, 'user:', user ? user.uid : 'null');
     const timer = setTimeout(() => {
       if (loading) {
         console.warn('AppContent: Loading demorando demais! Forçando carregamento...');
+        // Opcional: Force a state change if possible, but loading is in AuthProvider.
+        // Let's modify createContext.js instead to handle this at the source.
       }
     }, 10000);
     return () => clearTimeout(timer);
-  }, [loading, user]);
+  }, [loading]);
 
   if (loading) {
     return (
@@ -53,7 +53,6 @@ const AppContent = () => {
             <Stack.Screen name="ProfileScreen" component={ProfileScreen} />
             <Stack.Screen name="Rsurvey" component={Rsurvey} />
             <Stack.Screen name="Survey" component={Survey} />
-            <Stack.Screen name="ScreenA" component={ScreenA} />
             <Stack.Screen name="Chat" component={Chat} />
             <Stack.Screen name="Forum" component={Forum} />
             <Stack.Screen name="CreateForum" component={CreateForum} />

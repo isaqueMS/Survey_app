@@ -1,292 +1,305 @@
-import React, { useState, useCallback, useEffect } from 'react';
-import { GiftedChat } from 'react-native-gifted-chat';
+import React, { useState, useCallback, useEffect, useContext, useRef } from 'react';
+import { GiftedChat, Bubble, Send, InputToolbar, Actions, MessageImage } from 'react-native-gifted-chat';
 import { db, storage } from '../firebase';
-import { collection, addDoc, orderBy, query, onSnapshot, getDocs, doc, getDoc } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
-import { View, Image, StyleSheet, ActivityIndicator, TouchableOpacity, Alert, RefreshControl, Modal, Pressable, Dimensions, SafeAreaView, TextInput } from 'react-native';
+import { collection, addDoc, orderBy, query, onSnapshot, serverTimestamp, updateDoc, doc } from 'firebase/firestore';
+import { View, Image, StyleSheet, ActivityIndicator, TouchableOpacity, Alert, RefreshControl, Modal, Pressable, Dimensions, SafeAreaView, TextInput, Text, KeyboardAvoidingView, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import Icon from 'react-native-vector-icons/MaterialIcons';
-import ImageViewer from 'react-native-image-zoom-viewer';
-import { getDataFromCache, storeDataInCache } from '../components/cache';
+import { MaterialIcons, Ionicons, FontAwesome5 } from '@expo/vector-icons';
+import EmojiPicker from 'rn-emoji-keyboard';
+import { AuthContext } from '../createContext';
+import { LinearGradient } from 'expo-linear-gradient';
+
+const { width, height } = Dimensions.get('window');
 
 const Chat = () => {
+  const { user: authUser, userData } = useContext(AuthContext);
   const [messages, setMessages] = useState([]);
-  const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedImage, setSelectedImage] = useState('');
-  const [text, setText] = useState('');
+  const [inputText, setInputText] = useState('');
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
+  const [showStickers, setShowStickers] = useState(false);
+  const [stickers, setStickers] = useState([]);
+
+  // Formata o usuário para o GiftedChat
+  const currentUserChat = {
+    _id: authUser?.uid || 'anonymous',
+    name: userData?.fullName || authUser?.email || 'Usuário',
+    avatar: userData?.photoURL || 'https://via.placeholder.com/150',
+  };
 
   useEffect(() => {
-    const auth = getAuth();
-    const currentUser = auth.currentUser;
-
-    if (currentUser) {
-      const fetchUserData = async () => {
-        try {
-          const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
-          if (userDoc.exists()) {
-            const userData = userDoc.data();
-            setUser({
-              _id: currentUser.uid,
-              name: userData.fullName || 'Nome não disponível',
-              avatar: userData.photoURL || 'https://via.placeholder.com/150',
-            });
-          }
-        } catch (error) {
-          console.error('Erro ao buscar dados do usuário:', error);
-        } finally {
-          setLoading(false);
-        }
-      };
-      fetchUserData();
-    } else {
-      setLoading(false);
+    // Carrega stickers locais
+    try {
+      const stickersData = require('../assets/stickers.json');
+      setStickers(stickersData);
+    } catch (e) {
+      console.log("Erro ao carregar stickers:", e);
     }
+
+    const messagesQuery = query(collection(db, 'chats'), orderBy('createdAt', 'desc'));
+
+    const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
+      const freshMessages = snapshot.docs.map(doc => {
+        const data = doc.data();
+        const createdAt = data.createdAt ? (data.createdAt.toDate ? data.createdAt.toDate() : new Date(data.createdAt)) : new Date();
+        
+        return {
+          _id: doc.id,
+          text: data.text || '',
+          createdAt: createdAt,
+          user: data.user || { _id: 'unknown', name: 'Usuário' },
+          image: data.image || null,
+          sticker: data.sticker || null,
+          reactions: data.reactions || {},
+        };
+      });
+
+      setMessages(freshMessages);
+      setLoading(false);
+    }, (error) => {
+      console.error("Erro no chat:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
   }, []);
 
-  useEffect(() => {
-    const loadMessages = async () => {
-      setLoading(true);
-  
-      // Carrega as mensagens do cache
-      const cachedMessages = await getDataFromCache('chat-messages');
-      if (cachedMessages) {
-        setMessages(cachedMessages);
-      }
-  
-      // Carrega as mensagens do Firebase
-      const messagesQuery = query(collection(db, 'chats'), orderBy('createdAt', 'desc'));
-  
-      const unsubscribe = onSnapshot(messagesQuery, async (snapshot) => {
-        const freshMessages = snapshot.docs.map(doc => ({
-          _id: doc.id,
-          text: doc.data().text || '',
-          createdAt: doc.data().createdAt.toDate(),
-          user: doc.data().user,
-          image: doc.data().image || null,
-        }));
-  
-        setMessages(freshMessages);
-  
-        // Armazena as mensagens no cache
-        await storeDataInCache('chat-messages', freshMessages);
-      });
-  
-      setLoading(false);
-  
-      return () => unsubscribe();
-    };
-  
-    loadMessages();
-  }, []);
-  const onSend = useCallback(async (messages = []) => {
-    const { _id, createdAt, text = '', user, image = null } = messages[0];
+  const onSend = useCallback(async (newMessages = []) => {
+    const message = newMessages[0];
   
     try {
       await addDoc(collection(db, 'chats'), {
-        _id,
-        createdAt,
-        text,
-        user,
-        image,
+        ...message,
+        createdAt: serverTimestamp(),
+        reactions: {},
       });
-  
-      console.log('Mensagem enviada com sucesso');
-  
-      // Atualiza o cache com a nova mensagem
-      const updatedMessages = [messages[0], ...messages];
-      await storeDataInCache('chat-messages', updatedMessages);
-  
     } catch (error) {
-      console.error('Erro ao enviar mensagem: ', error);
+      console.error('Erro ao enviar: ', error);
     }
   }, []);
 
-  const handleImagePicker = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-    if (!permissionResult.granted) {
-      Alert.alert('Permissão Necessária', 'Você precisa permitir o acesso às fotos!');
-      return;
-    }
-
+  const handlePickImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
-      quality: 1,
+      quality: 0.7,
     });
 
-    if (!result.canceled && result.assets && result.assets[0] && result.assets[0].uri) {
-      const uri = result.assets[0].uri;
-
-      try {
-        const blob = await convertUriToBlob(uri);
-        const filename = uri.split('/').pop();
-        const storageRef = ref(storage, `images/${filename}`);
-
-        await uploadBytes(storageRef, blob);
-        const imageUrl = await getDownloadURL(storageRef);
-
-        console.log('Imagem carregada com sucesso: ', imageUrl);
-
-        const message = {
-          _id: new Date().getTime().toString(),
-          createdAt: new Date(),
-          user,
-          image: imageUrl,
-        };
-
-        onSend([message]);
-      } catch (error) {
-        console.error("Erro ao enviar imagem: ", error);
-        Alert.alert('Erro', 'Falha ao enviar imagem.');
-      }
-    } else {
-      Alert.alert('Nenhuma Imagem Selecionada', 'Você não selecionou nenhuma imagem.');
+    if (!result.canceled) {
+      uploadImage(result.assets[0].uri);
     }
   };
 
-  const convertUriToBlob = async (uri) => {
+  const uploadImage = async (uri) => {
     try {
+      setLoading(true);
       const response = await fetch(uri);
-      if (!response.ok) {
-        throw new Error('Erro ao carregar imagem: ' + response.status);
-      }
-      return await response.blob();
+      const blob = await response.blob();
+      const filename = `chat/${Date.now()}.jpg`;
+      const storageRef = ref(storage, filename);
+      
+      await uploadBytes(storageRef, blob);
+      const url = await getDownloadURL(storageRef);
+      
+      onSend([{
+        _id: Date.now().toString(),
+        text: '',
+        createdAt: new Date(),
+        user: currentUserChat,
+        image: url,
+      }]);
     } catch (error) {
-      console.error('Erro ao converter URI em Blob:', error);
-      throw error;
+      Alert.alert("Erro", "Falha ao enviar imagem.");
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const messagesQuery = query(collection(db, 'chats'), orderBy('createdAt', 'desc'));
-      const snapshot = await getDocs(messagesQuery);
-      setMessages(snapshot.docs.map(doc => ({
-        _id: doc.id,
-        text: doc.data().text || '',
-        createdAt: doc.data().createdAt.toDate(),
-        user: doc.data().user,
-        image: doc.data().image || null,
-      })));
-    } catch (error) {
-      console.error('Erro ao atualizar mensagens:', error);
-    }
-    setRefreshing(false);
+  const sendSticker = (url) => {
+    onSend([{
+      _id: Date.now().toString(),
+      text: '',
+      createdAt: new Date(),
+      user: currentUserChat,
+      sticker: url,
+    }]);
+    setShowStickers(false);
   };
 
-  const renderAvatar = (props) => {
-    if (props.currentMessage.user && props.currentMessage.user.avatar) {
+  const handleEmojiSelect = (emoji) => {
+    setInputText(prev => prev + emoji.emoji);
+  };
+
+  const renderBubble = (props) => {
+    return (
+      <Bubble
+        {...props}
+        wrapperStyle={{
+          right: {
+            backgroundColor: '#dcf8c6',
+            borderRadius: 15,
+            padding: 2,
+            elevation: 1,
+          },
+          left: {
+            backgroundColor: '#fff',
+            borderRadius: 15,
+            padding: 2,
+            elevation: 1,
+          },
+        }}
+        textStyle={{
+          right: { color: '#000' },
+          left: { color: '#000' },
+        }}
+      />
+    );
+  };
+
+  const renderMessageImage = (props) => {
+    return (
+      <TouchableOpacity onPress={() => {
+        setSelectedImage(props.currentMessage.image);
+        setModalVisible(true);
+      }}>
+        <MessageImage {...props} imageStyle={styles.messageImage} />
+      </TouchableOpacity>
+    );
+  };
+
+  const renderCustomView = (props) => {
+    if (props.currentMessage.sticker) {
       return (
-        <View style={styles.avatarContainer}>
-          <Image source={{ uri: props.currentMessage.user.avatar }} style={styles.avatar} />
+        <View style={styles.stickerContainer}>
+          <Image source={{ uri: props.currentMessage.sticker }} style={styles.stickerImage} />
         </View>
       );
     }
     return null;
   };
 
-  const renderMessageImage = (props) => {
-    if (props.currentMessage.image) {
-      return (
-        <TouchableOpacity onPress={() => {
-          setSelectedImage(props.currentMessage.image);
-          setModalVisible(true);
-        }}>
-          <Image
-            source={{ uri: props.currentMessage.image }}
-            style={styles.messageImage}
-          />
+  const renderSend = (props) => {
+    return (
+      <Send {...props} containerStyle={styles.sendContainer}>
+        <View style={styles.sendIconCircle}>
+          <MaterialIcons name="send" size={24} color="#fff" />
+        </View>
+      </Send>
+    );
+  };
+
+  const renderInputToolbar = (props) => {
+    return (
+      <InputToolbar
+        {...props}
+        containerStyle={styles.inputToolbar}
+        primaryStyle={{ alignItems: 'center' }}
+      />
+    );
+  };
+
+  const renderActions = (props) => {
+    return (
+      <View style={styles.actionsContainer}>
+        <TouchableOpacity onPress={() => setIsEmojiPickerOpen(true)} style={styles.actionButton}>
+          <MaterialIcons name="insert-emoticon" size={24} color="#54656f" />
         </TouchableOpacity>
-      );
-    }
-    return null;
+        <TouchableOpacity onPress={handlePickImage} style={styles.actionButton}>
+          <MaterialIcons name="attach-file" size={24} color="#54656f" />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setShowStickers(!showStickers)} style={styles.actionButton}>
+          <MaterialIcons name="sticky-note-2" size={24} color={showStickers ? "#25D366" : "#54656f"} />
+        </TouchableOpacity>
+      </View>
+    );
   };
-
-  const closeModal = () => {
-    setModalVisible(false);
-    setSelectedImage('');
-  };
-
-  if (loading) {
-    return <ActivityIndicator size="large" color="#25D366" />;
-  }
-
-  if (!user) {
-    return null;
-  }
 
   return (
     <SafeAreaView style={styles.container}>
-      <GiftedChat
-        messages={messages}
-        onSend={(messages) => onSend(messages)}
-        user={user}
-        renderAvatar={renderAvatar}
-        renderMessageImage={renderMessageImage}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-          />
-        }
-        showUserAvatar
-        placeholder="Escreva uma mensagem..."
-        locale="pt-BR"
-        renderInputToolbar={(props) => (
-          <View style={styles.inputContainer}>
-            <TouchableOpacity onPress={handleImagePicker} style={styles.imagePickerButton}>
-              <Icon name="attach-file" size={24} color="#25D366" />
-            </TouchableOpacity>
-            <TextInput
-              style={styles.textInput}
-              placeholder="Digite uma mensagem"
-              value={text}
-              onChangeText={setText}
-              onSubmitEditing={() => {
-                if (text.trim()) {
-                  onSend([{ _id: new Date().getTime().toString(), createdAt: new Date(), text, user }]);
-                  setText('');
-                }
-              }}
-              accessibilityLabel="Campo de texto da mensagem"
-              accessibilityHint="Digite sua mensagem e pressione enviar"
-              accessible={true}
-            />
-            <TouchableOpacity onPress={() => {
-              if (text.trim()) {
-                onSend([{ _id: new Date().getTime().toString(), createdAt: new Date(), text, user }]);
-                setText('');
-              }
-            }} style={styles.sendButton}>
-              <Icon name="send" size={24} color="#25D366" />
-            </TouchableOpacity>
+      {/* Header Estilo WhatsApp */}
+      <LinearGradient colors={['#075e54', '#128c7e']} style={styles.header}>
+        <View style={styles.headerContent}>
+          <Ionicons name="arrow-back" size={24} color="#fff" />
+          <Image source={{ uri: 'https://via.placeholder.com/150' }} style={styles.headerAvatar} />
+          <View style={styles.headerTextContainer}>
+            <Text style={styles.headerTitle}>Grupo SGTO</Text>
+            <Text style={styles.headerSubtitle}>Online</Text>
           </View>
-        )}
+          <View style={styles.headerIcons}>
+            <MaterialIcons name="videocam" size={24} color="#fff" style={styles.headerIcon} />
+            <MaterialIcons name="call" size={24} color="#fff" style={styles.headerIcon} />
+            <MaterialIcons name="more-vert" size={24} color="#fff" />
+          </View>
+        </View>
+      </LinearGradient>
+
+      <View style={{ flex: 1 }}>
+        <Image 
+          source={{ uri: 'https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png' }} 
+          style={StyleSheet.absoluteFill} 
+          resizeMode="cover"
+        />
+        <GiftedChat
+          messages={messages}
+          onSend={onSend}
+          user={currentUserChat}
+          renderBubble={renderBubble}
+          renderMessageImage={renderMessageImage}
+          renderCustomView={renderCustomView}
+          renderSend={renderSend}
+          renderInputToolbar={renderInputToolbar}
+          renderActions={renderActions}
+          placeholder="Mensagem"
+          alwaysShowSend
+          scrollToBottom
+          infiniteScroll
+          loadEarlier={loading}
+          text={inputText}
+          onInputTextChanged={setInputText}
+          renderChatFooter={() => showStickers && (
+            <View style={styles.stickersPanel}>
+              {stickers.map(s => (
+                <TouchableOpacity key={s.id} onPress={() => sendSticker(s.url)}>
+                  <Image source={{ uri: s.url }} style={styles.stickerThumb} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        />
+      </View>
+
+      {/* Emoji Picker */}
+      <EmojiPicker
+        onEmojiSelected={handleEmojiSelect}
+        open={isEmojiPickerOpen}
+        onClose={() => setIsEmojiPickerOpen(false)}
       />
-      <Modal
-        visible={modalVisible}
-        transparent={true}
-        onRequestClose={closeModal}
-        animationType="fade"
-      >
-        <Pressable style={styles.modalBackground} onPress={closeModal}>
-          <View style={styles.imageContainer}>
-            <ImageViewer
-              imageUrls={[{ url: selectedImage }]}
-              enableImageZoom={true}
-              enableSwipeDown={true}
-              onCancel={closeModal}
-              backgroundColor="rgba(0,0,0,0.8)"
-            />
+
+      {/* Visualizador de Imagem (Manual) */}
+      <Modal visible={modalVisible} transparent={true} animationType="fade">
+        <View style={styles.fullImageContainer}>
+          <TouchableOpacity style={styles.closeFullImage} onPress={() => setModalVisible(false)}>
+            <MaterialIcons name="close" size={30} color="#fff" />
+          </TouchableOpacity>
+          <Image source={{ uri: selectedImage }} style={styles.fullImage} resizeMode="contain" />
+          <View style={styles.imageFooter}>
+             <TextInput 
+                placeholder="Adicione uma legenda..." 
+                placeholderTextColor="#ced4da" 
+                style={styles.captionInput}
+             />
+             <TouchableOpacity style={styles.sendCaption}>
+                <Ionicons name="send" size={24} color="#fff" />
+             </TouchableOpacity>
           </View>
-        </Pressable>
+        </View>
       </Modal>
+
+      {Platform.OS === 'android' && <KeyboardAvoidingView behavior="padding" />}
     </SafeAreaView>
   );
 };
@@ -294,63 +307,137 @@ const Chat = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#ece5dd',
-    paddingBottom:15,
+    backgroundColor: '#efe7dd',
   },
-  avatarContainer: {
-    marginRight: 5,
+  header: {
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: 15,
   },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-  },
-  inputContainer: {
+  headerContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 8,
-    paddingEnd: 16,
-    backgroundColor: '#ece5dd',
-    borderTopColor: '#ece5dd',
+    height: 50,
   },
-  imagePickerButton: {
-    padding: 8,
+  headerAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    marginHorizontal: 10,
   },
-  textInput: {
+  headerTextContainer: {
     flex: 1,
-    marginHorizontal: 8,
-    marginBottom: 8, // Adiciona espaço extra abaixo do TextInput
-    borderRadius: 20,
-    borderColor: '#ddd',
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#f0f0f0',
-    fontSize: 16, // Aumenta o tamanho da fonte
   },
-  sendButton: {
+  headerTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  headerSubtitle: {
+    color: '#fff',
+    fontSize: 12,
+    opacity: 0.8,
+  },
+  headerIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerIcon: {
+    marginRight: 15,
+  },
+  inputToolbar: {
+    borderTopWidth: 0,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 5,
+    paddingBottom: 5,
+  },
+  sendContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 5,
+  },
+  sendIconCircle: {
+    backgroundColor: '#128c7e',
+    width: 45,
+    height: 45,
+    borderRadius: 22.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 5,
+  },
+  actionsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    marginLeft: 10,
+  },
+  actionButton: {
     padding: 8,
   },
   messageImage: {
-    width: Dimensions.get('window').width * 0.65,
-    height: 200,
-    borderRadius: 12,
+    width: width * 0.7,
+    height: width * 0.7,
+    borderRadius: 10,
+  },
+  stickerContainer: {
+    padding: 5,
+  },
+  stickerImage: {
+    width: 120,
+    height: 120,
+  },
+  stickersPanel: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#fff',
+    padding: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+    maxHeight: 200,
+  },
+  stickerThumb: {
+    width: 60,
+    height: 60,
     margin: 5,
-    borderWidth: 1,
-    borderColor: '#ddd',
   },
-  modalBackground: {
+  fullImageContainer: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: '#000',
     justifyContent: 'center',
-    alignItems: 'center',
   },
-  imageContainer: {
+  fullImage: {
+    width: width,
+    height: height * 0.7,
+  },
+  closeFullImage: {
+    position: 'absolute',
+    top: 40,
+    right: 20,
+    zIndex: 10,
+  },
+  imageFooter: {
+    position: 'absolute',
+    bottom: 0,
     width: '100%',
-    height: '100%',
-    justifyContent: 'center',
+    flexDirection: 'row',
+    padding: 15,
+    backgroundColor: 'rgba(0,0,0,0.5)',
     alignItems: 'center',
   },
+  captionInput: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 25,
+    paddingHorizontal: 20,
+    color: '#fff',
+    height: 45,
+  },
+  sendCaption: {
+    marginLeft: 15,
+    backgroundColor: '#128c7e',
+    padding: 10,
+    borderRadius: 25,
+  }
 });
 
 export default Chat;

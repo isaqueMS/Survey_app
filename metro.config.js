@@ -9,9 +9,9 @@ config.resolver.blockList = [
 ];
 
 // Desativa a verificação de origem para evitar o erro "Unauthorized request"
-config.server = {
-  ...config.server,
-  verifyOrigin: false,
-};
+// config.server = {
+//   ...config.server,
+//   enhancedSecurity: false,
+// };
 
 module.exports = config;

@@ -21,7 +21,7 @@ const CCTVActivationReport = ({ navigation }) => {
     const { showActionSheetWithOptions } = useActionSheet();
     const signatureRef = useRef(null);
     const [step, setStep] = useState(1);
-    const totalSteps = 5;
+    const totalSteps = 6;
 
     // Phase 1: Header & Objective
     const [unidade, setUnidade] = useState('');
@@ -162,7 +162,6 @@ const CCTVActivationReport = ({ navigation }) => {
                     locationData = `Lat: ${loc.coords.latitude.toFixed(6)}, Long: ${loc.coords.longitude.toFixed(6)}`;
                 }
             } catch (locErr) {
-                console.log("GPS indisponível:", locErr.message);
                 locationData = "GPS indisponível";
             }
 
@@ -271,6 +270,57 @@ const CCTVActivationReport = ({ navigation }) => {
         </View>
     );
 
+    const renderStep6 = () => (
+        <View style={styles.stepContainer}>
+            <Text style={styles.stepTitle}>6. Pré-visualização e Resumo</Text>
+            <View style={styles.card}>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Unidade:</Text>
+                    <Text style={styles.previewValue}>{unidade || 'Não inf.'}</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Data:</Text>
+                    <Text style={styles.previewValue}>{dataRelatorio}</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Técnicos:</Text>
+                    <Text style={styles.previewValue}>{tecnicos}</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Objetivo:</Text>
+                    <Text style={styles.previewValue} numberOfLines={2}>{objetivo}</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Fotos:</Text>
+                    <Text style={styles.previewValue}>{fotos.length} fotos anexadas</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Configuração IP:</Text>
+                    <Text style={styles.previewValue}>{redeNVR.ip}</Text>
+                </View>
+                <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Assinatura:</Text>
+                    <Text style={[styles.previewValue, { color: signature ? theme.colors.success : theme.colors.danger }]}>
+                        {signature ? 'CONCLUÍDA' : 'PENDENTE'}
+                    </Text>
+                </View>
+
+                {signature && (
+                    <View style={styles.previewSignatureBox}>
+                        <Image source={{ uri: signature }} style={styles.previewSignatureImg} />
+                    </View>
+                )}
+
+                <View style={styles.previewNotice}>
+                    <Ionicons name="information-circle" size={20} color={theme.colors.primary} />
+                    <Text style={styles.previewNoticeText}>
+                        Ao clicar em "Gerar PDF", o relatório será salvo no sistema e o arquivo será aberto para compartilhamento.
+                    </Text>
+                </View>
+            </View>
+        </View>
+    );
+
     const handleSignature = (signatureBase64) => {
         setSignature(signatureBase64);
         setShowSignature(false);
@@ -289,16 +339,30 @@ const CCTVActivationReport = ({ navigation }) => {
                 timestamp: serverTimestamp()
             });
 
-            // 2. Lógica de logos (resolver assets locais)
+            // 2. Lógica de logos (Converter para Base64 para garantir exibição no PDF)
             let sgtoLogoUri = "";
             let brasaoUri = "";
             try {
                 const resolvedSgto = Image.resolveAssetSource(require('../assets/sgto.png'));
-                sgtoLogoUri = resolvedSgto.uri;
+                if (resolvedSgto.uri.startsWith('file') || !resolvedSgto.uri.startsWith('http')) {
+                    const sgtoBase64 = await FileSystem.readAsStringAsync(resolvedSgto.uri, { encoding: FileSystem.EncodingType.Base64 });
+                    sgtoLogoUri = `data:image/png;base64,${sgtoBase64}`;
+                } else {
+                    sgtoLogoUri = resolvedSgto.uri;
+                }
+
                 const resolvedBrasao = Image.resolveAssetSource(require('../assets/brasao_bahia.png'));
-                brasaoUri = resolvedBrasao.uri;
+                if (resolvedBrasao.uri.startsWith('file') || !resolvedBrasao.uri.startsWith('http')) {
+                    const brasaoBase64 = await FileSystem.readAsStringAsync(resolvedBrasao.uri, { encoding: FileSystem.EncodingType.Base64 });
+                    brasaoUri = `data:image/png;base64,${brasaoBase64}`;
+                } else {
+                    brasaoUri = resolvedBrasao.uri;
+                }
             } catch (logoErr) {
-                console.log("Erro ao carregar logos:", logoErr);
+                console.warn("Erro ao converter logos para Base64:", logoErr);
+                // Fallback para URIs normais se falhar
+                sgtoLogoUri = Image.resolveAssetSource(require('../assets/sgto.png')).uri;
+                brasaoUri = Image.resolveAssetSource(require('../assets/brasao_bahia.png')).uri;
             }
 
             // 3. Lógica de geração de PDF Refinada via Template Externo
@@ -331,6 +395,7 @@ const CCTVActivationReport = ({ navigation }) => {
                 {step === 3 && renderStep3()}
                 {step === 4 && renderStep4()}
                 {step === 5 && renderStep5()}
+                {step === 6 && renderStep6()}
             </ScrollView>
 
             <View style={styles.footer}>
@@ -425,7 +490,7 @@ const styles = StyleSheet.create({
     photoInfoBox: { padding: 8 },
     photoMetaText: { fontSize: 11, color: theme.colors.secondaryText, marginBottom: 2 },
     photoDescInput: { fontSize: 13, borderBottomWidth: 1, borderBottomColor: '#E0E0E0', paddingVertical: 4, marginTop: 4, color: theme.colors.text },
-    signatureBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 15, borderRadius: theme.borderRadius.medium, borderDash: [5, 5], borderWidth: 1, borderColor: theme.colors.primary, marginTop: 10 },
+    signatureBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 15, borderRadius: theme.borderRadius.medium, borderStyle: 'dashed', borderWidth: 1, borderColor: theme.colors.primary, marginTop: 10 },
     signatureBtnText: { marginLeft: 10, color: theme.colors.primary, fontWeight: 'bold' },
     signaturePreviewContainer: { alignItems: 'center', marginTop: 10 },
     signaturePreview: { width: 200, height: 100, resizeMode: 'contain', backgroundColor: '#f9f9f9', borderRadius: 10 },
@@ -438,6 +503,53 @@ const styles = StyleSheet.create({
     signatureModalBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
     cancelBtn: { padding: 15, alignItems: 'center' },
     cancelBtnText: { color: '#ccc', fontSize: 14 },
+    // Preview Styles
+    previewItem: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        paddingVertical: 10,
+        borderBottomWidth: 1,
+        borderBottomColor: '#f0f0f0',
+    },
+    previewLabel: {
+        fontSize: 14,
+        fontWeight: 'bold',
+        color: theme.colors.secondaryText,
+        flex: 1,
+    },
+    previewValue: {
+        fontSize: 14,
+        color: theme.colors.text,
+        flex: 2,
+        textAlign: 'right',
+    },
+    previewSignatureBox: {
+        marginTop: 20,
+        alignItems: 'center',
+        padding: 10,
+        backgroundColor: '#f9f9f9',
+        borderRadius: 10,
+    },
+    previewSignatureImg: {
+        width: 150,
+        height: 75,
+        resizeMode: 'contain',
+    },
+    previewNotice: {
+        flexDirection: 'row',
+        backgroundColor: '#E8F2FF',
+        padding: 12,
+        borderRadius: 10,
+        marginTop: 20,
+        alignItems: 'center',
+    },
+    previewNoticeText: {
+        fontSize: 12,
+        color: theme.colors.primary,
+        marginLeft: 8,
+        flex: 1,
+        fontStyle: 'italic',
+    },
 });
 
 export default CCTVActivationReport;

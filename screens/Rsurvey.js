@@ -37,7 +37,7 @@ const generateAndSharePDF = async (form, setLoading) => {
     const resolvedBrasao = Image.resolveAssetSource(require('../assets/brasao_bahia.png'));
     brasaoUri = resolvedBrasao.uri;
   } catch (logoErr) {
-    console.log("Erro ao carregar logos:", logoErr);
+    // Logo loading error handled silently
   }
 
   const html = SurveyTemplate({

@@ -1,273 +1,364 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, Image, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, SafeAreaView } from 'react-native';
-import { db } from '../firebase';
-import { collection, getDocs, doc, getDoc, query, orderBy } from 'firebase/firestore';
+import React, { useState, useEffect, useCallback, useContext } from 'react';
+import { View, Text, Image, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, SafeAreaView, TextInput, Modal, Alert, Dimensions, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { db, storage } from '../firebase';
+import { collection, getDocs, doc, getDoc, query, orderBy, onSnapshot, addDoc, serverTimestamp, deleteDoc, updateDoc } from 'firebase/firestore';
 import { theme } from '../theme';
-import ModernSearchBar from '../components/ModernSearchBar';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialIcons, FontAwesome5, AntDesign } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { AuthContext } from '../createContext';
+import { formatDistanceToNow } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 
-const formatDate = (timestamp) => {
-  if (!timestamp) return '';
-  const date = timestamp.toDate();
-  const day = date.getDate().toString().padStart(2, '0');
-  const month = (date.getMonth() + 1).toString().padStart(2, '0');
-  const year = date.getFullYear();
-  return `${day}/${month}/${year}`;
-};
+const { width } = Dimensions.get('window');
 
-export default function ScreenB({ navigation }) {
-  const [formData, setFormData] = useState([]);
-  const [userMap, setUserMap] = useState({});
-  const [searchTerm, setSearchTerm] = useState('');
+export default function Forum({ navigation }) {
+  const { user: authUser, userData } = useContext(AuthContext);
+  const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      const q = query(collection(db, 'formularios'), orderBy('timestamp', 'desc'));
-      const querySnapshot = await getDocs(q);
-      const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setFormData(data);
-
-      const userIds = [...new Set(data.map(form => form.userId))].filter(id => id);
-      if (userIds.length > 0) {
-        const userPromises = userIds.map(id => getDoc(doc(db, 'users', id)));
-        const userDocs = await Promise.all(userPromises);
-
-        const users = userDocs.reduce((acc, userDoc) => {
-          if (userDoc.exists()) {
-            const userData = userDoc.data();
-            acc[userDoc.id] = {
-              name: userData.fullName || 'Usuário',
-              photoURL: userData.photoURL || null,
-              Matricula: userData.Matricula || 'N/A',
-            };
-          }
-          return acc;
-        }, {});
-        setUserMap(users);
-      }
-    } catch (error) {
-      console.error("Erro ao buscar dados:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [postText, setPostText] = useState('');
+  const [postImage, setPostImage] = useState(null);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    const q = query(collection(db, 'forum_posts'), orderBy('timestamp', 'desc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const postsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setPosts(postsData);
+      setLoading(false);
+    });
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    await fetchData();
-    setRefreshing(false);
+    return () => unsubscribe();
+  }, []);
+
+  const handlePickImage = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      quality: 0.7,
+    });
+
+    if (!result.canceled) {
+      setPostImage(result.assets[0].uri);
+    }
   };
 
-  const filteredData = formData.filter(form => {
-    const formDate = formatDate(form.timestamp);
-    const lowerSearchTerm = searchTerm.toLowerCase();
-    const orderNumber = form.numeroOrdem || '';
-    const userName = userMap[form.userId]?.name || '';
-    return (
-      orderNumber.toLowerCase().includes(lowerSearchTerm) ||
-      userName.toLowerCase().includes(lowerSearchTerm) ||
-      formDate.includes(searchTerm)
-    );
-  });
+  const handleCreatePost = async () => {
+    if (!postText.trim() && !postImage) {
+      Alert.alert("Aviso", "Escreva algo ou selecione uma imagem.");
+      return;
+    }
 
-  const renderItem = ({ item }) => (
-    <TouchableOpacity
-      style={styles.card}
-      onPress={() => navigation.navigate('Rsurvey', { form: item })}
-      activeOpacity={0.7}
-    >
-      <View style={styles.cardHeader}>
-        <View style={[styles.iconBadge, { backgroundColor: '#FFEBEB' }]}>
-          <Ionicons name="videocam" size={20} color={theme.colors.danger} />
+    setUploading(true);
+    let imageUrl = null;
+
+    try {
+      if (postImage) {
+        const response = await fetch(postImage);
+        const blob = await response.blob();
+        const storageRef = ref(storage, `forum/${Date.now()}.jpg`);
+        await uploadBytes(storageRef, blob);
+        imageUrl = await getDownloadURL(storageRef);
+      }
+
+      await addDoc(collection(db, 'forum_posts'), {
+        authorId: authUser.uid,
+        authorName: userData?.fullName || 'Usuário',
+        authorPhoto: userData?.photoURL || 'https://via.placeholder.com/150',
+        text: postText,
+        imageUrl: imageUrl,
+        timestamp: serverTimestamp(),
+        reactions: {},
+        commentCount: 0,
+      });
+
+      setPostText('');
+      setPostImage(null);
+      setIsModalOpen(false);
+    } catch (error) {
+       console.error("Erro ao criar post:", error);
+      Alert.alert("Erro", "Falha ao criar post.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeletePost = async (postId, authorId) => {
+    if (authUser.uid !== authorId) return;
+
+    Alert.alert(
+      "Deletar Post",
+      "Tem certeza que deseja remover este post?",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Deletar", style: "destructive", onPress: async () => {
+          await deleteDoc(doc(db, 'forum_posts', postId));
+        }}
+      ]
+    );
+  };
+
+  const handleLikePost = async (postId, currentReactions = {}) => {
+    const newReactions = { ...currentReactions };
+    if (newReactions[authUser.uid]) {
+      delete newReactions[authUser.uid];
+    } else {
+      newReactions[authUser.uid] = "❤️";
+    }
+    await updateDoc(doc(db, 'forum_posts', postId), { reactions: newReactions });
+  };
+
+  const renderPost = ({ item }) => {
+    const timeAgo = item.timestamp ? formatDistanceToNow(item.timestamp.toDate(), { addSuffix: true, locale: ptBR }) : '';
+    const isAuthor = authUser.uid === item.authorId;
+    const isLiked = item.reactions && item.reactions[authUser.uid];
+
+    return (
+      <View style={styles.postCard}>
+        <View style={styles.postHeader}>
+          <Image source={{ uri: item.authorPhoto || 'https://via.placeholder.com/150' }} style={styles.authorPhoto} />
+          <View style={styles.headerInfo}>
+            <Text style={styles.authorName}>{item.authorName}</Text>
+            <Text style={styles.timeAgo}>{timeAgo}</Text>
+          </View>
+          {isAuthor && (
+            <TouchableOpacity onPress={() => handleDeletePost(item.id, item.authorId)}>
+              <MaterialIcons name="more-horiz" size={24} color="#65676b" />
+            </TouchableOpacity>
+          )}
         </View>
-        <View style={styles.headerInfo}>
-          <Text style={styles.orderTitle}>Ordem: {item.numeroOrdem}</Text>
-          <Text style={styles.dateText}>{formatDate(item.timestamp)}</Text>
+
+        {item.text ? <Text style={styles.postText}>{item.text}</Text> : null}
+        
+        {item.imageUrl && (
+          <Image source={{ uri: item.imageUrl }} style={styles.postImage} resizeMode="cover" />
+        )}
+
+        <View style={styles.statsRow}>
+          <View style={styles.reactionCount}>
+            <AntDesign name="heart" size={14} color="#fa3e3e" />
+            <Text style={styles.statsText}>{Object.keys(item.reactions || {}).length}</Text>
+          </View>
+          <Text style={styles.statsText}>{item.commentCount || 0} comentários</Text>
         </View>
-        <View style={[styles.statusBadge, item.status === 'pendente' ? styles.statusPendente : styles.statusConcluido]}>
-          <Text style={[styles.statusText, item.status === 'pendente' ? styles.textOrange : styles.textGreen]}>
-            {item.status === 'pendente' ? 'PENDENTE' : 'CONCLUÍDO'}
-          </Text>
+
+        <View style={styles.actionDivider} />
+        
+        <View style={styles.actionsRow}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => handleLikePost(item.id, item.reactions)}>
+            <AntDesign name={isLiked ? "heart" : "hearto"} size={20} color={isLiked ? "#fa3e3e" : "#65676b"} />
+            <Text style={[styles.actionText, isLiked && { color: "#fa3e3e" }]}>Amei</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.actionButton} 
+            onPress={() => navigation.navigate('PostDetail', { post: item })}
+          >
+            <FontAwesome5 name="comment-alt" size={18} color="#65676b" />
+            <Text style={styles.actionText}>Comentar</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.actionButton}>
+            <FontAwesome5 name="share" size={18} color="#65676b" />
+            <Text style={styles.actionText}>Partilhar</Text>
+          </TouchableOpacity>
         </View>
       </View>
-
-      {userMap[item.userId] && (
-        <View style={styles.footer}>
-          <View style={styles.userSection}>
-            {userMap[item.userId].photoURL ? (
-              <Image source={{ uri: userMap[item.userId].photoURL }} style={styles.userPhoto} />
-            ) : (
-              <View style={[styles.userPhoto, styles.userPhotoPlaceholder]}>
-                <Ionicons name="person" size={10} color="white" />
-              </View>
-            )}
-            <View>
-              <Text style={styles.userName}>{userMap[item.userId].name}</Text>
-              <Text style={styles.userMatricula}>Mat: {userMap[item.userId].Matricula}</Text>
-            </View>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.border} />
-        </View>
-      )}
-    </TouchableOpacity>
-  );
+    );
+  };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
-        <Text style={styles.screenTitle}>Video Policia</Text>
-        <ModernSearchBar
-          value={searchTerm}
-          onChangeText={setSearchTerm}
-          placeholder="Buscar ordem, nome ou data"
-        />
-
-        {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={theme.colors.danger} />
-          </View>
-        ) : (
-          <FlatList
-            data={filteredData}
-            keyExtractor={(item) => item.id}
-            renderItem={renderItem}
-            contentContainerStyle={styles.listContent}
-            ListEmptyComponent={
-              <View style={styles.center}>
-                <Ionicons name="videocam-off-outline" size={50} color={theme.colors.border} />
-                <Text style={styles.noDataText}>Nenhum vídeo registrado</Text>
-              </View>
-            }
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
+    <SafeAreaView style={styles.container}>
+      <View style={styles.headerForum}>
+        <Text style={styles.brand}>SGTO Forum</Text>
+        <View style={styles.headerIcons}>
+          <TouchableOpacity style={styles.iconCircle}><Ionicons name="search" size={20} color="#000" /></TouchableOpacity>
+          <TouchableOpacity style={styles.iconCircle}><FontAwesome5 name="facebook-messenger" size={20} color="#000" /></TouchableOpacity>
+        </View>
       </View>
+
+      <FlatList
+        data={posts}
+        keyExtractor={item => item.id}
+        renderItem={renderPost}
+        ListHeaderComponent={() => (
+          <View style={styles.createPostBar}>
+            <Image source={{ uri: userData?.photoURL || 'https://via.placeholder.com/150' }} style={styles.authorPhotoThumb} />
+            <TouchableOpacity style={styles.inputPlaceholder} onPress={() => setIsModalOpen(true)}>
+              <Text style={styles.placeholderText}>No que você está pensando?</Text>
+            </TouchableOpacity>
+            <View style={styles.verticalDivider} />
+            <TouchableOpacity onPress={handlePickImage}>
+              <Ionicons name="images" size={24} color="#45bd62" />
+            </TouchableOpacity>
+          </View>
+        )}
+        refreshing={refreshing}
+        onRefresh={() => {}}
+        contentContainerStyle={{ paddingBottom: 100 }}
+      />
+
+      <Modal visible={isModalOpen} animationType="slide">
+        <SafeAreaView style={styles.modalContainer}>
+           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+              <View style={styles.modalHeader}>
+                <TouchableOpacity onPress={() => setIsModalOpen(false)}>
+                  <Ionicons name="close" size={28} color="#000" />
+                </TouchableOpacity>
+                <Text style={styles.modalTitle}>Criar publicação</Text>
+                <TouchableOpacity onPress={handleCreatePost} disabled={uploading}>
+                  <Text style={[styles.postButton, (uploading || (!postText && !postImage)) && { color: '#bcc0c4' }]}>PUBLICAR</Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={styles.modalContent}>
+                 <View style={styles.userRow}>
+                    <Image source={{ uri: userData?.photoURL || 'https://via.placeholder.com/150' }} style={styles.authorPhoto} />
+                    <View>
+                      <Text style={styles.authorName}>{userData?.fullName}</Text>
+                      <View style={styles.privacyBadge}>
+                        <Ionicons name="people" size={12} color="#65676b" />
+                        <Text style={styles.privacyText}>Amigos</Text>
+                        <Ionicons name="caret-down" size={12} color="#65676b" />
+                      </View>
+                    </View>
+                 </View>
+
+                 <TextInput
+                    placeholder="No que você está pensando?"
+                    style={styles.mainInput}
+                    multiline
+                    value={postText}
+                    onChangeText={setPostText}
+                    autoFocus
+                 />
+
+                 {postImage && (
+                   <View style={styles.previewImageContainer}>
+                     <Image source={{ uri: postImage }} style={styles.previewImage} />
+                     <TouchableOpacity style={styles.removeImage} onPress={() => setPostImage(null)}>
+                       <Ionicons name="close-circle" size={24} color="#fff" />
+                     </TouchableOpacity>
+                   </View>
+                 )}
+              </ScrollView>
+
+              <View style={styles.modalFooter}>
+                 <Text style={styles.footerLabel}>Adicionar à sua publicação</Text>
+                 <View style={styles.footerIcons}>
+                    <TouchableOpacity onPress={handlePickImage}><Ionicons name="images" size={28} color="#45bd62" /></TouchableOpacity>
+                    <TouchableOpacity><Ionicons name="person-add" size={28} color="#1877f2" /></TouchableOpacity>
+                    <TouchableOpacity><Ionicons name="happy" size={28} color="#f7b928" /></TouchableOpacity>
+                    <TouchableOpacity><Ionicons name="location" size={28} color="#f5533d" /></TouchableOpacity>
+                 </View>
+              </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  container: {
-    flex: 1,
-    paddingHorizontal: theme.spacing.medium,
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: theme.colors.text,
-    marginTop: theme.spacing.medium,
-    marginBottom: theme.spacing.small,
-  },
-  listContent: {
-    paddingBottom: theme.spacing.large,
-  },
-  card: {
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.borderRadius.large,
-    padding: theme.spacing.medium,
-    marginBottom: theme.spacing.medium,
-    ...theme.shadows.light,
-  },
-  cardHeader: {
+  container: { flex: 1, backgroundColor: '#f0f2f5' },
+  headerForum: {
+    paddingTop: 10,
+    paddingBottom: 10,
+    backgroundColor: '#fff',
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.medium,
+    justifyContent: 'space-between',
+    paddingHorizontal: 15,
   },
-  iconBadge: {
-    width: 45,
-    height: 45,
-    borderRadius: 22.5,
+  brand: { fontSize: 24, fontWeight: 'bold', color: '#1877f2' },
+  headerIcons: { flexDirection: 'row' },
+  iconCircle: {
+    width: 35,
+    height: 35,
+    borderRadius: 17.5,
+    backgroundColor: '#f0f2f5',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: theme.spacing.small,
+    marginLeft: 10,
   },
-  headerInfo: {
+  createPostBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: '#fff',
+    marginTop: 1,
+    marginBottom: 10,
+  },
+  authorPhotoThumb: { width: 40, height: 40, borderRadius: 20 },
+  inputPlaceholder: {
     flex: 1,
-  },
-  orderTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: theme.colors.text,
-  },
-  dateText: {
-    fontSize: 12,
-    color: theme.colors.secondaryText,
-    marginTop: 2,
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
+    height: 40,
     borderWidth: 1,
+    borderColor: '#dddfe2',
+    borderRadius: 20,
+    justifyContent: 'center',
+    paddingHorizontal: 15,
+    marginHorizontal: 10,
   },
-  statusConcluido: {
-    backgroundColor: '#E7F9ED',
-    borderColor: '#00C853',
-  },
-  statusPendente: {
-    backgroundColor: '#FFF4E5',
-    borderColor: '#FF8C00',
-  },
-  statusText: {
-    fontSize: 9,
-    fontWeight: 'bold',
-  },
-  textGreen: { color: '#00C853' },
-  textOrange: { color: '#FF8C00' },
-  footer: {
+  placeholderText: { color: '#65676b' },
+  verticalDivider: { width: 1, height: 24, backgroundColor: '#dddfe2', marginRight: 10 },
+  postCard: { backgroundColor: '#fff', marginBottom: 10, paddingVertical: 12 },
+  postHeader: { flexDirection: 'row', paddingHorizontal: 12, alignItems: 'center', marginBottom: 10 },
+  authorPhoto: { width: 40, height: 40, borderRadius: 20 },
+  headerInfo: { flex: 1, marginLeft: 10 },
+  authorName: { fontWeight: 'bold', fontSize: 16 },
+  timeAgo: { color: '#65676b', fontSize: 12 },
+  postText: { paddingHorizontal: 12, fontSize: 15, marginBottom: 10, lineHeight: 20 },
+  postImage: { width: width, height: 300 },
+  statsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: theme.spacing.small,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  userSection: {
+  reactionCount: { flexDirection: 'row', alignItems: 'center' },
+  statsText: { color: '#65676b', fontSize: 13, marginLeft: 5 },
+  actionDivider: { height: 1, backgroundColor: '#dddfe2', marginHorizontal: 12 },
+  actionsRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 5 },
+  actionButton: { flexDirection: 'row', alignItems: 'center', padding: 8 },
+  actionText: { color: '#65676b', fontWeight: '600', marginLeft: 8 },
+  modalContainer: { flex: 1, backgroundColor: '#fff' },
+  modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: '#dddfe2',
   },
-  userPhoto: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    marginRight: 10,
-  },
-  userPhotoPlaceholder: {
-    backgroundColor: theme.colors.border,
-    justifyContent: 'center',
+  modalTitle: { fontSize: 18, fontWeight: 'bold' },
+  postButton: { color: '#1877f2', fontWeight: 'bold' },
+  modalContent: { flex: 1, padding: 15 },
+  userRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+  privacyBadge: {
+    flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#ebedf0',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 5,
+    marginTop: 4,
   },
-  userName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
-  },
-  userMatricula: {
-    fontSize: 11,
-    color: theme.colors.secondaryText,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
+  privacyText: { fontSize: 12, fontWeight: '600', color: '#65676b', marginHorizontal: 4 },
+  mainInput: { fontSize: 20, minHeight: 100, textAlignVertical: 'top' },
+  previewImageContainer: { position: 'relative', marginTop: 10 },
+  previewImage: { width: '100%', height: 250, borderRadius: 10 },
+  removeImage: { position: 'absolute', top: 10, right: 10 },
+  modalFooter: {
+    padding: 15,
+    borderTopWidth: 1,
+    borderTopColor: '#dddfe2',
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 50,
+    justifyContent: 'space-between',
   },
-  noDataText: {
-    fontSize: 16,
-    color: theme.colors.secondaryText,
-    marginTop: 10,
-  },
+  footerLabel: { fontWeight: 'bold', color: '#000' },
+  footerIcons: { flexDirection: 'row' },
 });

@@ -94,7 +94,15 @@ export const AuthProvider = ({ children }) => {
       }
     });
 
+    const hardTimeout = setTimeout(() => {
+      if (loading) {
+        console.warn("AuthProvider: Timeout atingido. Forçando setLoading(false)");
+        setLoading(false);
+      }
+    }, 15000);
+
     return () => {
+      clearTimeout(hardTimeout);
       unsubscribeAuth();
       if (unsubscribeUserDoc) unsubscribeUserDoc();
     };

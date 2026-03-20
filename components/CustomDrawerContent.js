@@ -45,23 +45,23 @@ export default function CustomDrawerContent(props) {
           <DrawerItemCustom
             label="Dashboard"
             icon="home"
-            onPress={() => props.navigation.navigate('Dashboard')}
+            onPress={() => props.navigation.navigate('Tabs', { screen: 'Dashboard' })}
             active={props.state.index === 0}
           />
           <DrawerItemCustom
             label="Pesquisas"
             icon="document-text"
-            onPress={() => props.navigation.navigate('TabHome')}
+            onPress={() => props.navigation.navigate('Tabs', { screen: 'Relatorios' })}
           />
           <DrawerItemCustom
             label="Vídeo Polícia"
             icon="videocam"
-            onPress={() => props.navigation.navigate('TabProfile')}
+            onPress={() => props.navigation.navigate('Survey')}
           />
           <DrawerItemCustom
             label="Monitoramento"
             icon="tv"
-            onPress={() => props.navigation.navigate('TabSettings')}
+            onPress={() => props.navigation.navigate('CCTVActivationReport')}
           />
         </View>
 

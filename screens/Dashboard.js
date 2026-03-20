@@ -30,19 +30,21 @@ const Dashboard = ({ navigation }) => {
                 // 1. Buscar formulários (com status) para o usuário logado
                 const formsQ = query(collection(db, 'formularios'), where('userId', '==', user.uid));
                 const formsSnapshot = await getDocs(formsQ);
-                const formsData = formsSnapshot.docs.map(doc => doc.data());
+                const formsData = formsSnapshot.docs.map(doc => ({ ...doc.data(), _type: 'survey' }));
 
-                // 2. Buscar caderno-teste para o usuário logado
-                const surveysQ = query(collection(db, 'caderno-teste'), where('userId', '==', user.uid));
-                const surveysSnapshot = await getDocs(surveysQ);
-                const surveysData = surveysSnapshot.docs.map(doc => doc.data());
+                // 2. Buscar ativações CFTV para o usuário logado
+                const cftvQ = query(collection(db, 'ativacao-cftv'), where('userId', '==', user.uid));
+                const cftvSnapshot = await getDocs(cftvQ);
+                const cftvData = cftvSnapshot.docs.map(doc => ({ ...doc.data(), _type: 'cftv' }));
 
-                const totalSurveys = formsData.length + surveysData.length;
+                const allRecords = [...formsData, ...cftvData];
+
+                const totalReports = allRecords.length;
                 const pending = formsData.filter(f => f.status === 'pendente').length;
-                const completed = formsData.filter(f => f.status === 'concluido').length;
+                const completed = formsData.filter(f => f.status === 'concluido').length + cftvData.length;
 
                 setCounts({
-                    surveys: totalSurveys,
+                    surveys: totalReports,
                     pending: pending,
                     completed: completed
                 });
@@ -56,26 +58,26 @@ const Dashboard = ({ navigation }) => {
                 sevenDaysAgo.setDate(today.getDate() - 6);
                 sevenDaysAgo.setHours(0, 0, 0, 0);
 
-                // Combinar todos os registros com data
-                const allRecords = [...formsData, ...surveysData];
-
                 allRecords.forEach(record => {
                     const ts = record.timestamp || record.createdAt;
                     if (ts) {
-                        const date = ts.toDate();
-                        if (date >= sevenDaysAgo && date <= today) {
-                            const diffDays = Math.floor((today - date) / (1000 * 60 * 60 * 24));
-                            const index = 6 - diffDays; // 0 para 6 dias atrás, 6 para hoje
-                            if (index >= 0 && index < 7) {
-                                last7Days[index]++;
+                        try {
+                            const date = ts.toDate();
+                            if (date >= sevenDaysAgo && date <= today) {
+                                const diffDays = Math.floor((today - date) / (1000 * 60 * 60 * 24));
+                                const index = 6 - diffDays;
+                                if (index >= 0 && index < 7) {
+                                    last7Days[index]++;
+                                }
                             }
+                        } catch (e) {
+                            console.warn("Erro ao processar data no dashboard:", e);
                         }
                     }
                 });
 
-                // Escalar os dados para o gráfico (max height 100 para o SVG de 150)
                 const maxVal = Math.max(...last7Days, 1);
-                const scaledData = last7Days.map(v => (v / maxVal) * 100 + 10); // +10 para altura mínima
+                const scaledData = last7Days.map(v => (v / maxVal) * 100 + 10);
                 setChartData(scaledData);
 
             } catch (error) {
@@ -128,7 +130,7 @@ const Dashboard = ({ navigation }) => {
                         <Text style={styles.bannerTitle}>Acompanhe seus relatórios diários em tempo real.</Text>
                         <TouchableOpacity
                             style={styles.bannerButton}
-                            onPress={() => navigation.navigate('TabHome')}
+                            onPress={() => navigation.navigate('Relatorios')}
                         >
                             <Text style={styles.bannerButtonText}>Ver Detalhes</Text>
                         </TouchableOpacity>
@@ -226,23 +228,16 @@ const Dashboard = ({ navigation }) => {
                 </View>
 
                 <DashboardCard
-                    title="Caderno-teste"
-                    subtitle="Revisar pesquisas de campo recentes"
-                    onPress={() => navigation.navigate('TabHome')}
-                    icon={<Ionicons name="chevron-forward" size={20} color={theme.colors.secondaryText} />}
-                    color={theme.colors.primary}
-                />
-                <DashboardCard
                     title="Vídeo Polícia"
                     subtitle="Verificar sessões gravadas"
-                    onPress={() => navigation.navigate('TabProfile')}
+                    onPress={() => navigation.navigate('Relatorios')}
                     icon={<Ionicons name="chevron-forward" size={20} color={theme.colors.secondaryText} />}
                     color={theme.colors.danger}
                 />
                 <DashboardCard
                     title="Monitoramento CFTV"
-                    subtitle="Feed de câmeras em tempo real"
-                    onPress={() => navigation.navigate('TabSettings')}
+                    subtitle="Relatórios de ativação de câmeras"
+                    onPress={() => navigation.navigate('Relatorios')}
                     icon={<Ionicons name="chevron-forward" size={20} color={theme.colors.secondaryText} />}
                     color={theme.colors.secondary}
                 />

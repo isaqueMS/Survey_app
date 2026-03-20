@@ -1,166 +1,135 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { ScrollView, SafeAreaView, StyleSheet, View, Text, Image, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, StatusBar } from 'react-native';
-import { doc, getDoc, collection, addDoc, onSnapshot, serverTimestamp, getDocs, query, orderBy } from 'firebase/firestore';
-import { db, auth } from '../firebase';
-import { theme } from '../theme';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useState, useEffect, useContext } from 'react';
+import { View, Text, Image, StyleSheet, FlatList, TextInput, TouchableOpacity, SafeAreaView, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
+import { db } from '../firebase';
+import { collection, query, orderBy, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, increment } from 'firebase/firestore';
+import { AuthContext } from '../createContext';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { formatDistanceToNow } from 'date-fns';
-import ptBR from 'date-fns/locale/pt-BR';
+import { ptBR } from 'date-fns/locale';
 
 export default function ForumDetail({ route, navigation }) {
-  const { id } = route.params;
-  const [forum, setForum] = useState(null);
+  const { id } = route.params; // Recebe o ID do post
+  const { user: authUser, userData } = useContext(AuthContext);
+  const [post, setPost] = useState(null);
   const [comments, setComments] = useState([]);
-  const [comment, setComment] = useState('');
-  const [users, setUsers] = useState({});
+  const [commentText, setCommentText] = useState('');
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-
-  const currentUserId = auth.currentUser?.uid;
-
-  const fetchData = useCallback(async () => {
-    try {
-      const docSnap = await getDoc(doc(db, 'forums', id));
-      if (docSnap.exists()) {
-        setForum({ id: docSnap.id, ...docSnap.data() });
-      }
-
-      const usersSnapshot = await getDocs(collection(db, 'users'));
-      const usersData = {};
-      usersSnapshot.forEach(doc => { usersData[doc.id] = doc.data(); });
-      setUsers(usersData);
-
-      setLoading(false);
-    } catch (error) {
-      console.error('Erro ao buscar dados:', error);
-      setLoading(false);
-    }
-  }, [id]);
 
   useEffect(() => {
-    fetchData();
-    const q = query(collection(db, 'forums', id, 'comments'), orderBy('createdAt', 'asc'));
-    const unsubscribeComments = onSnapshot(q, snapshot => {
-      const commentsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setComments(commentsData);
+    // Escutar o post específico
+    const postRef = doc(db, 'forums', id);
+    const unsubscribePost = onSnapshot(postRef, (docSnap) => {
+      if (docSnap.exists()) {
+        setPost({ id: docSnap.id, ...docSnap.data() });
+      }
     });
 
-    return () => unsubscribeComments();
-  }, [id, fetchData]);
+    // Escutar comentários
+    const q = query(collection(db, 'forums', id, 'comments'), orderBy('createdAt', 'asc'));
+    const unsubscribeComments = onSnapshot(q, (snapshot) => {
+      const commentsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setComments(commentsData);
+      setLoading(false);
+    });
 
-  const handleAddComment = async () => {
-    if (!comment.trim()) return;
-    setSubmitting(true);
+    return () => {
+      unsubscribePost();
+      unsubscribeComments();
+    };
+  }, [id]);
+
+  const handleSendComment = async () => {
+    if (!commentText.trim()) return;
+
     try {
+      const text = commentText;
+      setCommentText('');
+      
       await addDoc(collection(db, 'forums', id, 'comments'), {
-        text: comment.trim(),
+        userId: authUser.uid,
+        authorName: userData?.fullName || 'Usuário',
+        authorPhoto: userData?.photoURL || 'https://via.placeholder.com/150',
+        text: text,
         createdAt: serverTimestamp(),
-        userId: currentUserId,
       });
-      setComment('');
+
+      // Incrementar contador de comentários no post
+      await updateDoc(doc(db, 'forums', id), {
+        commentCount: increment(1)
+      });
     } catch (error) {
       console.error("Erro ao comentar:", error);
-    } finally {
-      setSubmitting(false);
     }
   };
 
-  if (loading) {
+  const renderComment = ({ item }) => {
+    const timeAgo = item.createdAt ? formatDistanceToNow(item.createdAt.toDate(), { addSuffix: true, locale: ptBR }) : '';
+    
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
+      <View style={styles.commentItem}>
+        <Image source={{ uri: item.authorPhoto || 'https://via.placeholder.com/150' }} style={styles.commentAvatar} />
+        <View style={styles.commentBubble}>
+          <Text style={styles.commentAuthorName}>{item.authorName || 'Usuário'}</Text>
+          <Text style={styles.commentText}>{item.text}</Text>
+        </View>
+        <Text style={styles.commentTime}>{timeAgo}</Text>
       </View>
     );
+  };
+
+  if (loading && !post) {
+      return (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={theme?.colors?.primary || '#1877f2'} />
+        </View>
+      );
   }
 
-  const forumUser = users[forum?.userId] || {};
-
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" />
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>Discussion</Text>
-          <View style={{ width: 44 }} />
-        </View>
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#000" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Publicação</Text>
+      </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {forum && (
-            <View style={styles.mainPost}>
-              <View style={styles.postAuthor}>
-                <Image
-                  source={{ uri: forumUser.photoURL || 'https://via.placeholder.com/150' }}
-                  style={styles.authorPhoto}
-                />
-                <View>
-                  <Text style={styles.authorName}>{forumUser.fullName || 'Anonymous'}</Text>
-                  <Text style={styles.postDate}>
-                    {forum.createdAt ? formatDistanceToNow(forum.createdAt.toDate(), { locale: ptBR, addSuffix: true }) : ''}
-                  </Text>
-                </View>
+      <FlatList
+        data={comments}
+        keyExtractor={item => item.id}
+        renderItem={renderComment}
+        ListHeaderComponent={() => post && (
+          <View style={styles.postContext}>
+            <View style={styles.postHeader}>
+              <Image source={{ uri: post.authorPhoto || 'https://via.placeholder.com/150' }} style={styles.authorPhoto} />
+              <View>
+                <Text style={styles.authorName}>{post.authorName || 'Usuário'}</Text>
+                <Text style={styles.timeAgo}>
+                  {post.createdAt ? formatDistanceToNow(post.createdAt.toDate(), { addSuffix: true, locale: ptBR }) : ''}
+                </Text>
               </View>
-
-              <Text style={styles.title}>{forum.title}</Text>
-              <Text style={styles.content}>{forum.content}</Text>
-              {forum.imageUrl && (
-                <Image source={{ uri: forum.imageUrl }} style={styles.postImage} resizeMode="cover" />
-              )}
             </View>
-          )}
-
-          <View style={styles.commentsSection}>
-            <Text style={styles.commentsTitle}>Replies ({comments.length})</Text>
-
-            {comments.map((item) => {
-              const user = users[item.userId] || {};
-              const isMine = item.userId === currentUserId;
-              const date = item.createdAt ? formatDistanceToNow(item.createdAt.toDate(), { addSuffix: true, locale: ptBR }) : 'just now';
-
-              return (
-                <View key={item.id} style={[styles.commentWrapper, isMine && styles.myCommentWrapper]}>
-                  {!isMine && (
-                    <Image source={{ uri: user.photoURL || 'https://via.placeholder.com/150' }} style={styles.commentAuthorPhoto} />
-                  )}
-                  <View style={[styles.commentBubble, isMine && styles.myCommentBubble]}>
-                    <View style={styles.commentHeader}>
-                      <Text style={[styles.commentName, isMine && styles.myCommentName]}>
-                        {isMine ? 'You' : (user.fullName || 'Anonymous')}
-                      </Text>
-                      <Text style={styles.commentDate}>{date}</Text>
-                    </View>
-                    <Text style={[styles.commentText, isMine && styles.myCommentText]}>{item.text}</Text>
-                  </View>
-                </View>
-              );
-            })}
+            <Text style={styles.postText}>{post.content}</Text>
+            {post.imageUrl && <Image source={{ uri: post.imageUrl }} style={styles.postImage} />}
+            <View style={styles.divider} />
+            <Text style={styles.commentsTitle}>Comentários ({comments.length})</Text>
           </View>
-        </ScrollView>
+        )}
+        contentContainerStyle={{ paddingBottom: 20 }}
+      />
 
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={80}>
         <View style={styles.inputContainer}>
+          <Image source={{ uri: userData?.photoURL || 'https://via.placeholder.com/150' }} style={styles.inputAvatar} />
           <TextInput
-            placeholder="Write a reply..."
-            value={comment}
-            onChangeText={setComment}
-            placeholderTextColor={theme.colors.secondaryText}
             style={styles.input}
+            placeholder="Escreva um comentário..."
+            value={commentText}
+            onChangeText={setCommentText}
             multiline
           />
-          <TouchableOpacity
-            style={[styles.sendBtn, !comment.trim() && styles.disabledSend]}
-            onPress={handleAddComment}
-            disabled={!comment.trim() || submitting}
-          >
-            {submitting ? (
-              <ActivityIndicator size="small" color="white" />
-            ) : (
-              <Ionicons name="send" size={20} color="white" />
-            )}
+          <TouchableOpacity onPress={handleSendComment} disabled={!commentText.trim()}>
+            <Ionicons name="send" size={24} color={commentText.trim() ? "#1877f2" : "#bcc0c4"} />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -169,79 +138,56 @@ export default function ForumDetail({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: theme.colors.card },
-  container: { flex: 1 },
+  container: { flex: 1, backgroundColor: '#fff' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    height: 56,
+    padding: 15,
     borderBottomWidth: 1,
-    borderBottomColor: '#F2F2F7',
+    borderBottomColor: '#dddfe2',
   },
-  headerTitle: { fontSize: 17, fontWeight: 'bold', color: theme.colors.text },
-  backBtn: { padding: 4 },
-  scrollContent: { padding: 16, paddingBottom: 100 },
-  mainPost: { marginBottom: 24 },
-  postAuthor: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
-  authorPhoto: { width: 44, height: 44, borderRadius: 22, marginRight: 12 },
-  authorName: { fontSize: 16, fontWeight: 'bold', color: theme.colors.text },
-  postDate: { fontSize: 12, color: theme.colors.secondaryText },
-  title: { fontSize: 22, fontWeight: 'bold', color: theme.colors.text, marginBottom: 12 },
-  content: { fontSize: 16, color: theme.colors.text, lineHeight: 24, marginBottom: 16 },
-  postImage: { width: '100%', height: 220, borderRadius: theme.borderRadius.large, backgroundColor: '#eee' },
-
-  commentsSection: { marginTop: 8 },
-  commentsTitle: { fontSize: 14, fontWeight: 'bold', color: theme.colors.secondaryText, marginBottom: 16, textTransform: 'uppercase' },
-  commentWrapper: { flexDirection: 'row', marginBottom: 16, maxWidth: '85%' },
-  myCommentWrapper: { alignSelf: 'flex-end', flexDirection: 'row-reverse' },
-  commentAuthorPhoto: { width: 32, height: 32, borderRadius: 16, marginRight: 8 },
+  backButton: { marginRight: 15 },
+  headerTitle: { fontSize: 18, fontWeight: 'bold' },
+  postContext: { padding: 15 },
+  postHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  authorPhoto: { width: 35, height: 35, borderRadius: 17.5, marginRight: 10 },
+  authorName: { fontWeight: 'bold' },
+  timeAgo: { fontSize: 12, color: '#65676b' },
+  postText: { fontSize: 14, marginBottom: 10, lineHeight: 20 },
+  postImage: { width: '100%', height: 250, borderRadius: 10, marginBottom: 10 },
+  divider: { height: 1, backgroundColor: '#dddfe2', marginTop: 10, marginBottom: 15 },
+  commentsTitle: { fontWeight: 'bold', color: '#65676b', marginBottom: 10 },
+  commentItem: { paddingHorizontal: 15, paddingVertical: 8 },
+  commentAvatar: { width: 32, height: 32, borderRadius: 16, marginBottom: 4 },
   commentBubble: {
-    backgroundColor: '#F2F2F7',
+    backgroundColor: '#f0f2f5',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderTopLeftRadius: 0,
+    marginLeft: 40,
+    marginTop: -30,
+    maxWidth: '80%',
   },
-  myCommentBubble: {
-    backgroundColor: theme.colors.primary,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 0,
-  },
-  commentHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  commentName: { fontSize: 13, fontWeight: '700', color: theme.colors.text, marginRight: 10 },
-  myCommentName: { color: 'rgba(255,255,255,0.7)' },
-  commentDate: { fontSize: 10, color: theme.colors.secondaryText },
-  commentText: { fontSize: 15, color: theme.colors.text, lineHeight: 20 },
-  myCommentText: { color: 'white' },
-
+  commentAuthorName: { fontWeight: 'bold', fontSize: 13, color: '#000' },
+  commentText: { fontSize: 14, color: '#050505' },
+  commentTime: { fontSize: 11, color: '#65676b', marginLeft: 52, marginTop: 4 },
   inputContainer: {
-    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.card,
+    padding: 10,
     borderTopWidth: 1,
-    borderTopColor: '#F2F2F7',
+    borderTopColor: '#dddfe2',
+    backgroundColor: '#fff',
   },
+  inputAvatar: { width: 35, height: 35, borderRadius: 17.5, marginRight: 10 },
   input: {
     flex: 1,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: '#f0f2f5',
     borderRadius: 20,
-    paddingHorizontal: 16,
+    paddingHorizontal: 15,
     paddingVertical: 8,
-    fontSize: 15,
-    maxHeight: 100
+    marginRight: 10,
+    maxHeight: 100,
   },
-  sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: theme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 10
-  },
-  disabledSend: { opacity: 0.5 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' }
 });

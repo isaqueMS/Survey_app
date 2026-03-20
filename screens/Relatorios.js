@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, Image, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, SafeAreaView } from 'react-native';
-import { db } from '../firebase';
+import { View, Text, Image, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, SafeAreaView, ScrollView, Alert } from 'react-native';
+import { db, auth } from '../firebase';
 import { collection, getDocs, doc, getDoc, query, orderBy } from 'firebase/firestore';
 import { theme } from '../theme';
 import ModernSearchBar from '../components/ModernSearchBar';
@@ -24,6 +24,7 @@ export default function Relatorios({ navigation }) {
   const [userMap, setUserMap] = useState({});
   const [searchTerm, setSearchTerm] = useState('');
   const [activeFilter, setActiveFilter] = useState('todos');
+  const [userFilter, setUserFilter] = useState('todos'); // 'todos' ou 'meus'
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -41,18 +42,18 @@ export default function Relatorios({ navigation }) {
         _sortDate: d.data().timestamp,
       }));
 
-      // 2. Buscar caderno-teste
-      const cadernoQ = query(collection(db, 'caderno-teste'), orderBy('createdAt', 'desc'));
-      const cadernoSnapshot = await getDocs(cadernoQ);
-      const cadernoData = cadernoSnapshot.docs.map(d => ({
+      // 2. Buscar ativacao-cftv
+      const cftvQ = query(collection(db, 'ativacao-cftv'), orderBy('timestamp', 'desc'));
+      const cftvSnapshot = await getDocs(cftvQ);
+      const cftvData = cftvSnapshot.docs.map(d => ({
         id: d.id,
         ...d.data(),
-        _type: 'caderno',
-        _sortDate: d.data().createdAt,
+        _type: 'cftv',
+        _sortDate: d.data().timestamp,
       }));
 
-      // 3. Combinar e ordenar por data
-      const combined = [...formData, ...cadernoData].sort((a, b) => {
+      // 4. Combinar e ordenar por data
+      const combined = [...formData, ...cftvData].sort((a, b) => {
         const dateA = a._sortDate?.toDate?.() || new Date(0);
         const dateB = b._sortDate?.toDate?.() || new Date(0);
         return dateB - dateA;
@@ -60,7 +61,7 @@ export default function Relatorios({ navigation }) {
 
       setAllData(combined);
 
-      // 4. Buscar dados de usuários
+      // 5. Buscar dados de usuários
       const userIds = [...new Set(combined.map(item => item.userId))].filter(Boolean);
       if (userIds.length > 0) {
         const userPromises = userIds.map(id => getDoc(doc(db, 'users', id)));
@@ -95,32 +96,39 @@ export default function Relatorios({ navigation }) {
     setRefreshing(false);
   };
 
-  const filteredData = allData.filter(item => {
+  const userFilteredData = allData.filter(item => {
+    if (userFilter === 'meus' && item.userId !== auth.currentUser?.uid) return false;
+    return true;
+  });
+
+  const filteredData = userFilteredData.filter(item => {
     // Filtro por tipo
     if (activeFilter !== 'todos' && item._type !== activeFilter) return false;
 
     // Filtro por busca
     if (!searchTerm) return true;
     const lower = searchTerm.toLowerCase();
-    const date = formatDate(item._sortDate);
+    const date = formatDate(item._sortDate).toLowerCase();
 
     if (item._type === 'survey') {
-      const ordem = item.numeroOrdem || '';
-      const userName = userMap[item.userId]?.name || '';
-      const unidade = item.unidade || '';
+      const ordem = (item.numeroOrdem || '').toLowerCase();
+      const userName = (userMap[item.userId]?.name || '').toLowerCase();
+      const unidade = (item.unidade || '').toLowerCase();
       return (
-        ordem.toLowerCase().includes(lower) ||
-        userName.toLowerCase().includes(lower) ||
-        unidade.toLowerCase().includes(lower) ||
-        date.includes(searchTerm)
+        ordem.includes(lower) ||
+        userName.includes(lower) ||
+        unidade.includes(lower) ||
+        date.includes(lower)
       );
     } else {
-      const municipio = item.dadosDoSite?.municipio || '';
-      const batalhao = item.dadosDoSite?.batalhao || '';
+      const unidade = (item.unidade || '').toLowerCase();
+      const tecnicos = (item.tecnicos || '').toLowerCase();
+      const userName = (userMap[item.userId]?.name || '').toLowerCase();
       return (
-        municipio.toLowerCase().includes(lower) ||
-        batalhao.toLowerCase().includes(lower) ||
-        date.includes(searchTerm)
+        unidade.includes(lower) ||
+        tecnicos.includes(lower) ||
+        userName.includes(lower) ||
+        date.includes(lower)
       );
     }
   });
@@ -183,22 +191,22 @@ export default function Relatorios({ navigation }) {
     </TouchableOpacity>
   );
 
-  const renderCadernoCard = (item) => (
+  const renderCFTVCard = (item) => (
     <TouchableOpacity
       style={styles.card}
-      onPress={() => navigation.navigate('AnimationExample', { formData: item, user: userMap[item.userId] })}
+      onPress={() => Alert.alert("Detalhes", "Exibindo detalhes da ativação CFTV (Ainda em desenvolvimento)")}
       activeOpacity={0.7}
     >
       <View style={styles.cardHeader}>
-        <View style={[styles.iconBadge, { backgroundColor: '#FFF4E5' }]}>
-          <Ionicons name="document-text" size={20} color={theme.colors.secondary} />
+        <View style={[styles.iconBadge, { backgroundColor: '#F0F7FF' }]}>
+          <Ionicons name="construct" size={20} color="#007AFF" />
         </View>
         <View style={styles.headerInfo}>
-          <Text style={styles.cardTitle}>{item.dadosDoSite?.municipio || 'N/A'}</Text>
-          <Text style={styles.cardSubtitle}>{item.dadosDoSite?.batalhao || 'Sem batalhão'}</Text>
+          <Text style={styles.cardTitle}>Ativação CFTV</Text>
+          <Text style={styles.cardSubtitle}>{item.unidade || 'Sem unidade'}</Text>
         </View>
         <View style={styles.headerRight}>
-          <Text style={styles.dateText}>{formatDate(item.createdAt)}</Text>
+          <Text style={styles.dateText}>{formatDate(item.timestamp)}</Text>
           <View style={[styles.statusBadge, styles.statusConcluido]}>
             <Text style={[styles.statusText, styles.textGreen]}>CONCLUÍDO</Text>
           </View>
@@ -225,11 +233,12 @@ export default function Relatorios({ navigation }) {
 
   const renderItem = ({ item }) => {
     if (item._type === 'survey') return renderSurveyCard(item);
-    return renderCadernoCard(item);
+    if (item._type === 'cftv') return renderCFTVCard(item);
+    return null;
   };
 
-  const surveyCount = allData.filter(d => d._type === 'survey').length;
-  const cadernoCount = allData.filter(d => d._type === 'caderno').length;
+  const surveyCount = userFilteredData.filter(d => d._type === 'survey').length;
+  const cftvCount = userFilteredData.filter(d => d._type === 'cftv').length;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -241,11 +250,29 @@ export default function Relatorios({ navigation }) {
           placeholder="Buscar ordem, unidade, município..."
         />
 
-        {/* Filtros */}
+        {/* Filtro de Usuário */}
+        <View style={styles.userFilterContainer}>
+          <TouchableOpacity 
+            style={[styles.userFilterTab, userFilter === 'todos' && styles.userFilterTabActive]}
+            onPress={() => setUserFilter('todos')}
+          >
+            <Ionicons name="people" size={18} color={userFilter === 'todos' ? 'white' : theme.colors.primary} />
+            <Text style={[styles.userFilterTabText, userFilter === 'todos' && styles.userFilterTabTextActive]}>Todos</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.userFilterTab, userFilter === 'meus' && styles.userFilterTabActive]}
+            onPress={() => setUserFilter('meus')}
+          >
+            <Ionicons name="person" size={18} color={userFilter === 'meus' ? 'white' : theme.colors.primary} />
+            <Text style={[styles.userFilterTabText, userFilter === 'meus' && styles.userFilterTabTextActive]}>Meus</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Filtros de Categoria */}
         <View style={styles.filterRow}>
           {renderFilterChip(`Todos (${allData.length})`, 'todos', 'layers', theme.colors.primary)}
           {renderFilterChip(`Vídeo Polícia (${surveyCount})`, 'survey', 'clipboard', '#4158D0')}
-          {renderFilterChip(`Caderno (${cadernoCount})`, 'caderno', 'document-text', '#FF8C00')}
+          {renderFilterChip(`Ativação CFTV (${cftvCount})`, 'cftv', 'construct', '#007AFF')}
         </View>
 
         {loading ? (
@@ -278,17 +305,24 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: theme.colors.background },
   container: { flex: 1, paddingHorizontal: theme.spacing.medium },
   screenTitle: { fontSize: 28, fontWeight: 'bold', color: theme.colors.text, marginTop: theme.spacing.medium, marginBottom: theme.spacing.small },
-  filterRow: { flexDirection: 'row', marginBottom: theme.spacing.medium, gap: 8 },
+  filterRow: { 
+    flexDirection: 'row', 
+    flexWrap: 'wrap',
+    marginBottom: theme.spacing.small, 
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
   filterChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 16,
     borderWidth: 1.5,
     borderColor: theme.colors.border,
     backgroundColor: 'white',
-    gap: 4,
+    marginRight: 8, // Substitui o gap horizontal
+    marginBottom: 8, // Substitui o gap vertical e garante espaço se quebrar
   },
   filterChipText: { fontSize: 12, fontWeight: '600', color: theme.colors.secondaryText },
   listContent: { paddingBottom: theme.spacing.large },
@@ -324,6 +358,34 @@ const styles = StyleSheet.create({
   userPhoto: { width: 28, height: 28, borderRadius: 14, marginRight: 8 },
   userPhotoPlaceholder: { backgroundColor: theme.colors.border, justifyContent: 'center', alignItems: 'center' },
   userName: { fontSize: 12, fontWeight: '500', color: theme.colors.secondaryText },
+  userFilterContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#F0F2F5',
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: theme.spacing.medium,
+  },
+  userFilterTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+    gap: 6,
+  },
+  userFilterTabActive: {
+    backgroundColor: theme.colors.primary,
+    ...theme.shadows.light,
+  },
+  userFilterTabText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.colors.secondaryText,
+  },
+  userFilterTabTextActive: {
+    color: 'white',
+  },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', marginTop: 50 },
   noDataText: { fontSize: 16, color: theme.colors.secondaryText, marginTop: 10 },
 });

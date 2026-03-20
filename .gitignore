@@ -44,3 +44,9 @@ proxy_err.txt
 logcat.txt
 logcat_error.txt
 real_err.log
+
+# Screenshots and private files
+*.png
+.env
+google-services.json
+GoogleService-Info.plist

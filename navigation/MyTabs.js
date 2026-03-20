@@ -5,9 +5,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../theme';
 import Dashboard from '../screens/Dashboard';
 import Relatorios from '../screens/Relatorios';
+import Chat from '../screens/Chat';
+import Forum from '../src/Forum';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useActionSheet } from '@expo/react-native-action-sheet';
 import { useNavigation } from '@react-navigation/native';
+import { db } from '../firebase';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 
 const Tab = createBottomTabNavigator();
 
@@ -49,6 +53,23 @@ const NewReportButton = ({ children }) => {
 const EmptyScreen = () => <View />;
 
 export default function MyTabs() {
+  const [commentCount, setCommentCount] = React.useState(0);
+
+  React.useEffect(() => {
+    // Escutar o total de comentários ou posts não lidos (aqui faremos uma lógica simples de soma)
+    const q = query(collection(db, 'forum_posts'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      let total = 0;
+      snapshot.docs.forEach(doc => {
+        total += (doc.data().commentCount || 0);
+      });
+      // Para o badge, vamos mostrar apenas se houver novos, mas como não temos "visto", 
+      // vamos apenas refletir o estado do Firestore.
+      setCommentCount(total);
+    });
+    return () => unsubscribe();
+  }, []);
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -57,11 +78,15 @@ export default function MyTabs() {
 
           if (route.name === 'Dashboard') {
             iconName = focused ? 'home' : 'home-outline';
-          } else if (route.name === 'Relatorios') {
-            iconName = focused ? 'documents' : 'documents-outline';
+          } else if (route.name === 'Forum') {
+            iconName = focused ? 'people' : 'people-outline';
           } else if (route.name === 'NovoTab') {
             iconName = 'add';
             return <Ionicons name={iconName} size={28} color="white" />;
+          } else if (route.name === 'Chat') {
+            iconName = focused ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline';
+          } else if (route.name === 'Relatorios') {
+            iconName = focused ? 'documents' : 'documents-outline';
           }
 
           return <Ionicons name={iconName} size={size} color={color} />;
@@ -83,6 +108,15 @@ export default function MyTabs() {
       })}
     >
       <Tab.Screen name="Dashboard" component={Dashboard} options={{ title: 'Home' }} />
+      <Tab.Screen 
+        name="Forum" 
+        component={Forum} 
+        options={{ 
+          title: 'Fórum',
+          tabBarBadge: commentCount > 0 ? commentCount : null,
+          tabBarBadgeStyle: { backgroundColor: '#fa3e3e' }
+        }} 
+      />
       <Tab.Screen
         name="NovoTab"
         component={EmptyScreen}
@@ -91,6 +125,7 @@ export default function MyTabs() {
           tabBarButton: (props) => <NewReportButton {...props} />,
         }}
       />
+      <Tab.Screen name="Chat" component={Chat} options={{ title: 'Chat' }} />
       <Tab.Screen name="Relatorios" component={Relatorios} options={{ title: 'Relatórios' }} />
     </Tab.Navigator>
   );
